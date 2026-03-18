@@ -14,7 +14,14 @@ The current best model in this repository is:
 - `attention + adaptive_rr + RR features`
 - Test accuracy: `0.9306`
 - Test macro-F1: `0.5060`
-- Config: [configs/attention_adaptive_rr_rrfeatures.yaml](/Users/lujixian/Documents/Courses/273P%20MACH%20LRN%20%26%20DATA%20MIN/ECG/configs/attention_adaptive_rr_rrfeatures.yaml)
+
+
+## Demo Notebook
+
+A runnable walkthrough notebook is included at:
+
+- [notebooks/demo.ipynb](./notebooks/demo.ipynb)
+
 
 ## Project Overview
 
@@ -32,22 +39,6 @@ Core project contributions:
 - Adaptive RR-based segmentation with interpolation back to a fixed input length
 - RR-feature fusion to jointly model morphology and rhythm
 - A set of ablations that isolate what actually improves macro-F1
-
-## Repository Structure
-
-```text
-.
-├── configs/
-├── notebooks/
-├── report/
-├── src/
-│   ├── data/
-│   └── models/
-├── Dockerfile
-├── docker-compose.yml
-├── Makefile
-└── requirements.txt
-```
 
 ## Dataset
 
@@ -118,13 +109,6 @@ Each training run writes:
 - `history.csv`
 - `metrics.json`
 
-Key result files already generated in this workspace:
-
-- [outputs/baseline/metrics.json](/Users/lujixian/Documents/Courses/273P%20MACH%20LRN%20%26%20DATA%20MIN/ECG/outputs/baseline/metrics.json)
-- [outputs/attention/metrics.json](/Users/lujixian/Documents/Courses/273P%20MACH%20LRN%20%26%20DATA%20MIN/ECG/outputs/attention/metrics.json)
-- [outputs/baseline_adaptive_rr/metrics.json](/Users/lujixian/Documents/Courses/273P%20MACH%20LRN%20%26%20DATA%20MIN/ECG/outputs/baseline_adaptive_rr/metrics.json)
-- [outputs/attention_adaptive_rr_rrfeatures/metrics.json](/Users/lujixian/Documents/Courses/273P%20MACH%20LRN%20%26%20DATA%20MIN/ECG/outputs/attention_adaptive_rr_rrfeatures/metrics.json)
-
 Expected outputs:
 - JSON metrics for the test split
 - CSV training history
@@ -148,47 +132,6 @@ Generated visualization artifacts include:
 - attention overlays
 - prediction comparison
 
-## Demo Notebook
-
-A runnable walkthrough notebook is included at:
-
-- [notebooks/demo.ipynb](/Users/lujixian/Documents/Courses/273P%20MACH%20LRN%20%26%20DATA%20MIN/ECG/notebooks/demo.ipynb)
-
-The notebook is designed for the teaching staff to:
-- inspect the repository outputs
-- compare model variants
-- visualize the best results
-- rerun the strongest models if desired
-
-## Final Report
-
-The LaTeX source for the final report is included at:
-
-- [report/final_report.tex](/Users/lujixian/Documents/Courses/273P%20MACH%20LRN%20%26%20DATA%20MIN/ECG/report/final_report.tex)
-- [report/references.bib](/Users/lujixian/Documents/Courses/273P%20MACH%20LRN%20%26%20DATA%20MIN/ECG/report/references.bib)
-
-Compile it with:
-
-```bash
-cd report
-pdflatex final_report.tex
-bibtex final_report
-pdflatex final_report.tex
-pdflatex final_report.tex
-```
-
-## Reproducibility Notes
-
-- Data and outputs are ignored by Git
-- To rebuild processed data from scratch:
-
-```bash
-make clean-processed
-```
-
-- The adaptive RR and RR-feature variants use separate processed dataset directories to avoid mixing cached preprocessing results
-- RR features are standardized using training-split statistics only
-
 ## Borrowed Code And Original Contributions
 
 This repository does not copy a third-party training codebase. The implementation in `src/` was created for this course project.
@@ -198,14 +141,6 @@ What is borrowed conceptually:
 - MIT-BIH benchmark usage
 - inter-patient split practice following de Chazal-style evaluation
 - adaptive segmentation and RR-feature motivation from later ECG literature
-
-What is original in this repository:
-- the full PyTorch implementation
-- the strict preprocessing pipeline used here
-- the attention variant
-- the adaptive RR implementation used in this codebase
-- the RR-feature fusion ablations and experimental comparisons
-- the visualization and analysis workflow
 
 ## Best Current Results
 
@@ -218,11 +153,3 @@ What is original in this repository:
 | Attention + Adaptive RR + Weighted Sampler | 0.8885 | 0.3266 |
 | Baseline + Adaptive RR + RR Features | 0.8828 | 0.3845 |
 | Attention + Adaptive RR + RR Features | 0.9306 | 0.5060 |
-
-## References
-
-- Kiranyaz, S., Ince, T., Abdeljaber, O., Avci, O., and Gabbouj, M. "1-D Convolutional Neural Networks for Signal Processing Applications." ICASSP 2019.
-- de Chazal, P., O'Dwyer, M., and Reilly, R. B. "Automatic classification of heartbeats using ECG morphology and heartbeat interval features." IEEE Transactions on Biomedical Engineering, 2004.
-- Goldberger, A. L. et al. "PhysioBank, PhysioToolkit, and PhysioNet." Circulation, 2000.
-- Lim, K. et al. ECG classification with adaptive beat segmentation and relative heart rate information, 2024.
-- Wang, T. et al. "Automatic ECG Classification Using Continuous Wavelet Transform and Convolutional Neural Network." Entropy, 2021.
