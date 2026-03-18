@@ -1,192 +1,228 @@
-# ECG Beat Classification Baselines with Docker
+# ECG-CNN-Interpretation
 
-This repository provides a compact, reproducible ECG classification project based on the 1-D CNN line of work summarized by Kiranyaz et al., "1-D Convolutional Neural Networks for Signal Processing Applications" (ICASSP 2019), using the MIT-BIH Arrhythmia Database as the benchmark dataset.
+This repository contains a CS273P final project on ECG heartbeat classification with 1-D CNNs on the MIT-BIH Arrhythmia Database. The project started from a compact CNN baseline inspired by Kiranyaz et al., then expanded into a series of controlled ablations:
 
-The project contains:
+- compact baseline 1-D CNN
+- temporal-attention variant
+- adaptive RR-based beat segmentation
+- imbalance-aware sampling experiments
+- RR-feature fusion on top of adaptive segmentation
+- qualitative visualization of waveforms, feature maps, and attention
 
-- A compact baseline 1-D CNN inspired by the paper's shallow `CNN layers + MLP layers` design.
-- A second model that adds temporal attention on top of the same convolutional backbone.
-- A strict record-wise beat extraction pipeline for MIT-BIH to avoid train/test leakage.
-- Visualization tools for waveform inspection, feature map analysis, and attention comparison.
-- Docker support for a consistent runtime environment.
+The current best model in this repository is:
 
-## Reproduction Goal
+- `attention + adaptive_rr + RR features`
+- Test accuracy: `0.9306`
+- Test macro-F1: `0.5060`
+- Config: [configs/attention_adaptive_rr_rrfeatures.yaml](/Users/lujixian/Documents/Courses/273P%20MACH%20LRN%20%26%20DATA%20MIN/ECG/configs/attention_adaptive_rr_rrfeatures.yaml)
 
-The ICASSP 2019 paper is a review paper, not a full benchmark implementation spec. It explicitly describes compact 1-D CNNs for ECG monitoring as shallow architectures composed of convolutional layers followed by MLP layers, operating directly on raw 1-D beats, and reporting five heartbeat classes (`N`, `S`, `V`, `F`, `Q`) on MIT-BIH. This repository follows that setup as closely as possible while making the following auditable assumptions:
+## Project Overview
 
-1. The model is implemented as a compact three-block 1-D CNN followed by a small MLP head.
-2. MIT-BIH preprocessing is done at the beat level, centered around annotated beats, using raw waveforms only.
-3. To prevent data leakage, beats are extracted only after a record-level split. The project uses the widely adopted de Chazal inter-patient partition.
-4. Four paced MIT-BIH records (`102`, `104`, `107`, `217`) are excluded from the split to match common AAMI-style evaluation practice.
-5. The attention model changes only the aggregation head so the comparison stays fair.
+Problem:
+- Classify heartbeat-level ECG segments from MIT-BIH into the AAMI 5 classes: `N`, `S`, `V`, `F`, `Q`
 
-## Dataset Protocol
+Motivation:
+- Heartbeat classification is clinically meaningful and class-imbalanced
+- Simple fixed-window baselines are often not enough
+- We wanted to test whether better segmentation and rhythm-aware features improve macro-F1 under a strict record-wise split
 
-The dataset pipeline downloads the MIT-BIH Arrhythmia Database through `wfdb`.
+Core project contributions:
+- A reproducible MIT-BIH beat-level pipeline with strict inter-patient record split
+- A compact CNN baseline and an attention extension
+- Adaptive RR-based segmentation with interpolation back to a fixed input length
+- RR-feature fusion to jointly model morphology and rhythm
+- A set of ablations that isolate what actually improves macro-F1
 
-Key design choices:
-
-- Dataset: PhysioNet MIT-BIH Arrhythmia Database (`mitdb`)
-- Sampling rate: 360 Hz
-- Split policy: record-wise inter-patient split
-- Leakage prevention: no beats from the same record appear in both train/validation/test
-- Labels: AAMI 5-class grouping
-- Input: normalized single-beat waveform windows centered on annotated beats
-
-Split definition:
-
-- Train records: `101, 106, 108, 109, 112, 114, 115, 116, 118, 119, 122`
-- Validation records: `124, 201, 203, 205, 207, 208, 209, 215, 220, 223, 230`
-- Test records: `100, 103, 105, 111, 113, 117, 121, 123, 200, 202, 210, 212, 213, 214, 219, 221, 222, 228, 231, 232, 233, 234`
-
-The split is implemented before beat extraction, which is the important part for avoiding leakage.
-
-## Project Structure
+## Repository Structure
 
 ```text
 .
 ├── configs/
-├── data/
-├── outputs/
+├── notebooks/
+├── report/
 ├── src/
 │   ├── data/
 │   └── models/
 ├── Dockerfile
 ├── docker-compose.yml
+├── Makefile
 └── requirements.txt
 ```
 
-## Repository Setup
+## Dataset
 
-### Clone and initialize
+Dataset:
+- PhysioNet MIT-BIH Arrhythmia Database (`mitdb`)
+- URL: https://physionet.org/content/mitdb/
+
+Important protocol choices:
+- Sampling rate: `360 Hz`
+- Beat-level classification
+- Record-wise split before beat extraction to avoid leakage
+- AAMI 5-class grouping
+- Four paced records excluded: `102`, `104`, `107`, `217`
+
+Split used in this project:
+- Train: `101, 106, 108, 109, 112, 114, 115, 116, 118, 119, 122`
+- Validation: `124, 201, 203, 205, 207, 208, 209, 215, 220, 223, 230`
+- Test: `100, 103, 105, 111, 113, 117, 121, 123, 200, 202, 210, 212, 213, 214, 219, 221, 222, 228, 231, 232, 233, 234`
+
+The dataset is downloaded automatically through `wfdb` during the first run. No private dataset is used, so a sample dataset is not required.
+
+## Setup
+
+### Local Python
 
 ```bash
-git clone <your-repository-url>
-cd ECG
+git clone https://github.com/Lujixian2002/ECG-CNN-Interpretation.git
+cd ECG-CNN-Interpretation
+python3 -m pip install -r requirements.txt
 ```
 
-This repository is designed so that data files and experiment outputs stay untracked by default. Only source code, configs, and documentation should be committed.
-
-## Quick Start
-
-### 1. Build the Docker image
+### Docker
 
 ```bash
 docker compose build
-```
-
-### 2. Start a shell in the container
-
-```bash
 docker compose run --rm ecg-baselines bash
 ```
 
-### 3. Train the baseline model
+## How To Train
+
+Baseline and main ablations:
 
 ```bash
 python -m src.train --config configs/baseline.yaml
+python -m src.train --config configs/attention.yaml
+python -m src.train --config configs/baseline_adaptive_rr.yaml
+python -m src.train --config configs/attention_adaptive_rr.yaml
+python -m src.train --config configs/baseline_adaptive_rr_rrfeatures.yaml
+python -m src.train --config configs/attention_adaptive_rr_rrfeatures.yaml
 ```
 
-### 4. Train the attention model
+Recommended one-command shortcuts:
 
 ```bash
-python -m src.train --config configs/attention.yaml
+make train-baseline
+make train-attention
+make train-baseline-adaptive-rr
+make train-attention-adaptive-rr
+make train-baseline-adaptive-rr-rr
+make train-attention-adaptive-rr-rr
 ```
 
-### 5. Generate visualizations
+## How To Evaluate
+
+Each training run writes:
+
+- `best.pt`
+- `history.csv`
+- `metrics.json`
+
+Key result files already generated in this workspace:
+
+- [outputs/baseline/metrics.json](/Users/lujixian/Documents/Courses/273P%20MACH%20LRN%20%26%20DATA%20MIN/ECG/outputs/baseline/metrics.json)
+- [outputs/attention/metrics.json](/Users/lujixian/Documents/Courses/273P%20MACH%20LRN%20%26%20DATA%20MIN/ECG/outputs/attention/metrics.json)
+- [outputs/baseline_adaptive_rr/metrics.json](/Users/lujixian/Documents/Courses/273P%20MACH%20LRN%20%26%20DATA%20MIN/ECG/outputs/baseline_adaptive_rr/metrics.json)
+- [outputs/attention_adaptive_rr_rrfeatures/metrics.json](/Users/lujixian/Documents/Courses/273P%20MACH%20LRN%20%26%20DATA%20MIN/ECG/outputs/attention_adaptive_rr_rrfeatures/metrics.json)
+
+Expected outputs:
+- JSON metrics for the test split
+- CSV training history
+- best model checkpoint
+- optional visual comparison figure
+
+## How To Generate Visualizations
 
 ```bash
 python -m src.visualize \
   --baseline-checkpoint outputs/baseline/best.pt \
-  --attention-checkpoint outputs/attention/best.pt \
+  --attention-checkpoint outputs/attention_adaptive_rr_rrfeatures/best.pt \
   --split test \
   --target-label V \
   --output-dir outputs/visualizations
 ```
 
-## One-Command Workflow
+Generated visualization artifacts include:
+- waveform plots
+- final feature map channels
+- attention overlays
+- prediction comparison
 
-For convenience, the repository also includes a `Makefile`.
+## Demo Notebook
+
+A runnable walkthrough notebook is included at:
+
+- [notebooks/demo.ipynb](/Users/lujixian/Documents/Courses/273P%20MACH%20LRN%20%26%20DATA%20MIN/ECG/notebooks/demo.ipynb)
+
+The notebook is designed for the teaching staff to:
+- inspect the repository outputs
+- compare model variants
+- visualize the best results
+- rerun the strongest models if desired
+
+## Final Report
+
+The LaTeX source for the final report is included at:
+
+- [report/final_report.tex](/Users/lujixian/Documents/Courses/273P%20MACH%20LRN%20%26%20DATA%20MIN/ECG/report/final_report.tex)
+- [report/references.bib](/Users/lujixian/Documents/Courses/273P%20MACH%20LRN%20%26%20DATA%20MIN/ECG/report/references.bib)
+
+Compile it with:
 
 ```bash
-make install
-make train-baseline
-make train-attention
-make visualize
+cd report
+pdflatex final_report.tex
+bibtex final_report
+pdflatex final_report.tex
+pdflatex final_report.tex
 ```
-
-Docker shortcuts are also available:
-
-```bash
-make docker-build
-make docker-shell
-```
-
-## Visual Analysis
-
-The visualization script produces a comparison figure that includes:
-
-- The raw heartbeat waveform
-- Final convolutional feature maps from the baseline
-- Final convolutional feature maps from the attention model
-- Attention weights overlaid on the waveform
-
-This supports qualitative analysis of:
-
-- Whether the learned features track the QRS morphology
-- How the baseline and attention variants differ in temporal emphasis
-- Whether attention concentrates on clinically meaningful waveform regions
-
-## Outputs
-
-Each training run writes:
-
-- `best.pt`: best checkpoint selected by validation macro-F1
-- `history.csv`: epoch-by-epoch training and validation history
-- `metrics.json`: final test metrics and metadata
-
-Visualization outputs are written to `outputs/visualizations/`.
 
 ## Reproducibility Notes
 
-- The first training run downloads MIT-BIH automatically into `data/mitdb/`.
-- Downloaded data and generated outputs are ignored by Git via `.gitignore`.
-- To rerun preprocessing from scratch, remove `data/processed/` or run:
+- Data and outputs are ignored by Git
+- To rebuild processed data from scratch:
 
 ```bash
 make clean-processed
 ```
 
-## Sharing the Project
+- The adaptive RR and RR-feature variants use separate processed dataset directories to avoid mixing cached preprocessing results
+- RR features are standardized using training-split statistics only
 
-To make the project easy for others to use:
+## Borrowed Code And Original Contributions
 
-- Commit source code, configs, README, Docker files, and helper scripts.
-- Do not commit `data/` or `outputs/`.
-- Share trained checkpoints separately only if needed for demonstration.
-- Keep experiment settings in versioned YAML files under `configs/`.
+This repository does not copy a third-party training codebase. The implementation in `src/` was created for this course project.
 
-## Notes on Strictness
-
-This repository is intended as a strong, clean baseline rather than a claim of exact line-by-line reproduction of the original internal implementation. The main reason is that the cited paper summarizes the method family but does not fully specify every architecture and training hyperparameter needed for exact replication.
-
-What is kept strict:
-
-- Raw 1-D beat input
-- Compact shallow CNN design
-- Five-class heartbeat classification
+What is borrowed conceptually:
+- compact 1-D CNN baseline direction from Kiranyaz et al.
 - MIT-BIH benchmark usage
-- Record-wise split to avoid leakage
+- inter-patient split practice following de Chazal-style evaluation
+- adaptive segmentation and RR-feature motivation from later ECG literature
 
-What remains configurable:
+What is original in this repository:
+- the full PyTorch implementation
+- the strict preprocessing pipeline used here
+- the attention variant
+- the adaptive RR implementation used in this codebase
+- the RR-feature fusion ablations and experimental comparisons
+- the visualization and analysis workflow
 
-- Beat window length
-- Number of convolution channels
-- Optimization details
-- Attention module size
+## Best Current Results
+
+| Model | Accuracy | Macro-F1 |
+| --- | ---: | ---: |
+| Baseline | 0.7438 | 0.2465 |
+| Attention | 0.8983 | 0.3302 |
+| Baseline + Adaptive RR | 0.9228 | 0.3861 |
+| Attention + Adaptive RR | 0.8438 | 0.2964 |
+| Attention + Adaptive RR + Weighted Sampler | 0.8885 | 0.3266 |
+| Baseline + Adaptive RR + RR Features | 0.8828 | 0.3845 |
+| Attention + Adaptive RR + RR Features | 0.9306 | 0.5060 |
 
 ## References
 
 - Kiranyaz, S., Ince, T., Abdeljaber, O., Avci, O., and Gabbouj, M. "1-D Convolutional Neural Networks for Signal Processing Applications." ICASSP 2019.
-- PhysioNet MIT-BIH Arrhythmia Database: https://physionet.org/content/mitdb/
-- de Chazal et al. inter-patient evaluation protocol, commonly used in MIT-BIH heartbeat classification studies.
+- de Chazal, P., O'Dwyer, M., and Reilly, R. B. "Automatic classification of heartbeats using ECG morphology and heartbeat interval features." IEEE Transactions on Biomedical Engineering, 2004.
+- Goldberger, A. L. et al. "PhysioBank, PhysioToolkit, and PhysioNet." Circulation, 2000.
+- Lim, K. et al. ECG classification with adaptive beat segmentation and relative heart rate information, 2024.
+- Wang, T. et al. "Automatic ECG Classification Using Continuous Wavelet Transform and Convolutional Neural Network." Entropy, 2021.

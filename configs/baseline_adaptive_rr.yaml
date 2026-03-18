@@ -1,0 +1,31 @@
+seed: 42
+experiment_name: baseline_compact_cnn_adaptive_rr
+output_dir: outputs/baseline_adaptive_rr
+data:
+  root_dir: data
+  processed_dir: data/processed
+  dataset_name: mitdb
+  split_name: de_chazal
+  window_size: 256
+  pre_r_ratio: 0.35
+  segmentation_mode: adaptive_rr
+  lead_index: 0
+  sampling_rate: 360
+  batch_size: 256
+  num_workers: 0
+  include_q_class: true
+model:
+  name: baseline
+  in_channels: 1
+  num_classes: 5
+  channels: [8, 16, 32]
+  kernel_sizes: [7, 5, 3]
+  pool_sizes: [2, 2, 2]
+  hidden_dim: 64
+  dropout: 0.2
+train:
+  epochs: 30
+  lr: 0.001
+  weight_decay: 0.0001
+  device: cpu
+  use_class_weights: true

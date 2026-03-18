@@ -26,10 +26,11 @@ def load_checkpoint(checkpoint_path: Path) -> tuple[torch.nn.Module, Dict]:
     return model, checkpoint
 
 
-def load_split(processed_dir: Path, split: str) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
+def load_split(processed_dir: Path, split: str) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, pd.DataFrame]:
     data = np.load(processed_dir / f"{split}.npz")
     metadata = pd.read_csv(processed_dir / f"{split}_metadata.csv")
-    return data["beats"], data["labels"], metadata
+    rr_features = data["rr_features"] if "rr_features" in data and data["rr_features"].shape[1] > 0 else None
+    return data["beats"], data["labels"], rr_features, metadata
 
 
 def select_example(labels: np.ndarray, metadata: pd.DataFrame, target_label: Optional[str], sample_index: Optional[int]) -> int:
@@ -55,6 +56,7 @@ def render_comparison(
     attention_model: Optional[torch.nn.Module],
     beats: np.ndarray,
     labels: np.ndarray,
+    rr_features: np.ndarray | None,
     metadata: pd.DataFrame,
     output_dir: Path,
     target_label: Optional[str],
@@ -65,13 +67,18 @@ def render_comparison(
     label = AAMI_LABELS[int(labels[idx])]
     meta = metadata.iloc[idx].to_dict()
     x = torch.tensor(beat, dtype=torch.float32).unsqueeze(0).unsqueeze(0)
+    rr_tensor = None
+    if rr_features is not None:
+        rr_tensor = torch.tensor(rr_features[idx], dtype=torch.float32).unsqueeze(0)
 
-    baseline_out = baseline_model(x) if baseline_model is not None else None
-    attention_out = attention_model(x) if attention_model is not None else None
+    baseline_out = baseline_model(x, rr_features=rr_tensor) if baseline_model is not None else None
+    attention_out = attention_model(x, rr_features=rr_tensor) if attention_model is not None else None
 
     fig, axes = plt.subplots(5, 1, figsize=(12, 17), constrained_layout=True)
     axes[0].plot(beat, color="#1f3c88", linewidth=1.5)
-    axes[0].axvline(len(beat) * 0.35, color="#b22222", linestyle="--", linewidth=1.0)
+    r_position = meta.get("r_position")
+    if r_position is not None and not pd.isna(r_position):
+        axes[0].axvline(float(r_position), color="#b22222", linestyle="--", linewidth=1.0)
     axes[0].set_title(f"Waveform | label={label} | record={meta['record']} | symbol={meta['symbol']}")
     axes[0].set_xlabel("Samples")
     axes[0].set_ylabel("Normalized amplitude")
@@ -154,13 +161,14 @@ def main() -> None:
         attention_model, attention_ckpt = load_checkpoint(Path(args.attention_checkpoint))
         processed_dir = Path(attention_ckpt["processed_dir"])
 
-    beats, labels, metadata = load_split(processed_dir, args.split)
+    beats, labels, rr_features, metadata = load_split(processed_dir, args.split)
     output_dir = ensure_dir(args.output_dir)
     render_comparison(
         baseline_model=baseline_model,
         attention_model=attention_model,
         beats=beats,
         labels=labels,
+        rr_features=rr_features,
         metadata=metadata,
         output_dir=output_dir,
         target_label=args.target_label,
