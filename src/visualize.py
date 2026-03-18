@@ -1,0 +1,172 @@
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Dict, Optional
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import torch
+
+from src.data.mitbih import AAMI_LABELS
+from src.models.attention import Attention1DCNN
+from src.models.baseline import Baseline1DCNN
+from src.train import build_model
+from src.utils import ensure_dir
+
+
+def load_checkpoint(checkpoint_path: Path) -> tuple[torch.nn.Module, Dict]:
+    checkpoint = torch.load(checkpoint_path, map_location="cpu")
+    config = checkpoint["config"]
+    model = build_model(config)
+    model.load_state_dict(checkpoint["model_state_dict"])
+    model.eval()
+    return model, checkpoint
+
+
+def load_split(processed_dir: Path, split: str) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
+    data = np.load(processed_dir / f"{split}.npz")
+    metadata = pd.read_csv(processed_dir / f"{split}_metadata.csv")
+    return data["beats"], data["labels"], metadata
+
+
+def select_example(labels: np.ndarray, metadata: pd.DataFrame, target_label: Optional[str], sample_index: Optional[int]) -> int:
+    if sample_index is not None:
+        return sample_index
+    if target_label is None:
+        return 0
+    label_index = AAMI_LABELS.index(target_label)
+    matches = np.where(labels == label_index)[0]
+    if len(matches) == 0:
+        raise ValueError(f"No sample found for class {target_label}")
+    return int(matches[0])
+
+
+def upsample_attention(weights: np.ndarray, target_length: int) -> np.ndarray:
+    x_src = np.linspace(0, 1, num=len(weights))
+    x_dst = np.linspace(0, 1, num=target_length)
+    return np.interp(x_dst, x_src, weights)
+
+
+def render_comparison(
+    baseline_model: Optional[torch.nn.Module],
+    attention_model: Optional[torch.nn.Module],
+    beats: np.ndarray,
+    labels: np.ndarray,
+    metadata: pd.DataFrame,
+    output_dir: Path,
+    target_label: Optional[str],
+    sample_index: Optional[int],
+) -> None:
+    idx = select_example(labels, metadata, target_label, sample_index)
+    beat = beats[idx]
+    label = AAMI_LABELS[int(labels[idx])]
+    meta = metadata.iloc[idx].to_dict()
+    x = torch.tensor(beat, dtype=torch.float32).unsqueeze(0).unsqueeze(0)
+
+    baseline_out = baseline_model(x) if baseline_model is not None else None
+    attention_out = attention_model(x) if attention_model is not None else None
+
+    fig, axes = plt.subplots(5, 1, figsize=(12, 17), constrained_layout=True)
+    axes[0].plot(beat, color="#1f3c88", linewidth=1.5)
+    axes[0].axvline(len(beat) * 0.35, color="#b22222", linestyle="--", linewidth=1.0)
+    axes[0].set_title(f"Waveform | label={label} | record={meta['record']} | symbol={meta['symbol']}")
+    axes[0].set_xlabel("Samples")
+    axes[0].set_ylabel("Normalized amplitude")
+
+    if baseline_out is not None:
+        fmap = baseline_out["feature_maps"][-1][0].detach().numpy()
+        for channel in range(min(6, fmap.shape[0])):
+            axes[1].plot(fmap[channel], linewidth=1.0, alpha=0.8)
+        axes[1].set_title("Baseline final feature map channels")
+        axes[1].set_xlabel("Temporal positions")
+
+    if attention_out is not None:
+        fmap = attention_out["feature_maps"][-1][0].detach().numpy()
+        for channel in range(min(6, fmap.shape[0])):
+            axes[2].plot(fmap[channel], linewidth=1.0, alpha=0.8)
+        axes[2].set_title("Attention model final feature map channels")
+        axes[2].set_xlabel("Temporal positions")
+
+        weights = attention_out["attention_weights"][0].detach().numpy()
+        overlay = upsample_attention(weights, len(beat))
+        axes[3].plot(beat, color="#444444", linewidth=1.2, label="Waveform")
+        axes[3].fill_between(
+            np.arange(len(beat)),
+            beat.min(),
+            beat.min() + (beat.max() - beat.min()) * overlay,
+            color="#f59e0b",
+            alpha=0.35,
+            label="Attention weight",
+        )
+        axes[3].set_title("Waveform vs attention distribution")
+        axes[3].set_xlabel("Samples")
+        axes[3].legend()
+    else:
+        axes[2].axis("off")
+        axes[3].axis("off")
+
+    prob_axis = axes[4]
+    width = 0.35
+    class_positions = np.arange(len(AAMI_LABELS))
+    if baseline_out is not None:
+        baseline_probs = torch.softmax(baseline_out["logits"], dim=1)[0].detach().numpy()
+        prob_axis.bar(class_positions - width / 2, baseline_probs, width=width, label="Baseline", color="#2563eb")
+    if attention_out is not None:
+        attention_probs = torch.softmax(attention_out["logits"], dim=1)[0].detach().numpy()
+        offset = width / 2 if baseline_out is not None else 0.0
+        prob_axis.bar(class_positions + offset, attention_probs, width=width, label="Attention", color="#f59e0b")
+    prob_axis.set_xticks(class_positions)
+    prob_axis.set_xticklabels(AAMI_LABELS)
+    prob_axis.set_ylim(0.0, 1.0)
+    prob_axis.set_title("Prediction comparison")
+    prob_axis.set_ylabel("Probability")
+    prob_axis.legend()
+
+    fig.savefig(output_dir / "comparison.png", dpi=200)
+    (output_dir / "example_metadata.json").write_text(json.dumps(meta, indent=2))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--baseline-checkpoint", type=str, default=None)
+    parser.add_argument("--attention-checkpoint", type=str, default=None)
+    parser.add_argument("--split", type=str, default="test")
+    parser.add_argument("--target-label", type=str, default=None)
+    parser.add_argument("--sample-index", type=int, default=None)
+    parser.add_argument("--output-dir", type=str, default="outputs/visualizations")
+    args = parser.parse_args()
+
+    if args.baseline_checkpoint is None and args.attention_checkpoint is None:
+        raise ValueError("At least one checkpoint is required.")
+
+    baseline_model = None
+    attention_model = None
+    processed_dir = None
+
+    if args.baseline_checkpoint is not None:
+        baseline_model, baseline_ckpt = load_checkpoint(Path(args.baseline_checkpoint))
+        processed_dir = Path(baseline_ckpt["processed_dir"])
+
+    if args.attention_checkpoint is not None:
+        attention_model, attention_ckpt = load_checkpoint(Path(args.attention_checkpoint))
+        processed_dir = Path(attention_ckpt["processed_dir"])
+
+    beats, labels, metadata = load_split(processed_dir, args.split)
+    output_dir = ensure_dir(args.output_dir)
+    render_comparison(
+        baseline_model=baseline_model,
+        attention_model=attention_model,
+        beats=beats,
+        labels=labels,
+        metadata=metadata,
+        output_dir=output_dir,
+        target_label=args.target_label,
+        sample_index=args.sample_index,
+    )
+
+
+if __name__ == "__main__":
+    main()
