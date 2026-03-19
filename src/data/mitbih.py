@@ -47,6 +47,15 @@ DE_CHAZAL_TRAIN = ["101", "106", "108", "109", "112", "114", "115", "116", "118"
 DE_CHAZAL_VAL = ["124", "201", "203", "205", "207", "208", "209", "215", "220", "223", "230"]
 
 
+def get_active_labels(include_q_class: bool = True, include_f_class: bool = True) -> list[str]:
+    labels = ["N", "S", "V"]
+    if include_f_class:
+        labels.append("F")
+    if include_q_class:
+        labels.append("Q")
+    return labels
+
+
 @dataclass
 class DatasetConfig:
     root_dir: str
@@ -58,6 +67,7 @@ class DatasetConfig:
     lead_index: int
     sampling_rate: int
     include_q_class: bool
+    include_f_class: bool = True
     segmentation_mode: str = "fixed"
     rr_feature_mode: str = "none"
 
@@ -129,6 +139,7 @@ def _extract_beats_from_record(
     pre_r_ratio: float,
     lead_index: int,
     include_q_class: bool,
+    include_f_class: bool,
     segmentation_mode: str,
     sampling_rate: int,
     rr_feature_mode: str,
@@ -142,10 +153,12 @@ def _extract_beats_from_record(
     labels = []
     rr_features = []
     rows = []
+    active_labels = get_active_labels(include_q_class=include_q_class, include_f_class=include_f_class)
+    label_to_index = {label: idx for idx, label in enumerate(active_labels)}
     valid_annotations = [
         (int(sample), symbol)
         for sample, symbol in zip(annotation.sample, annotation.symbol)
-        if AAMI_MAP.get(symbol) is not None and (include_q_class or AAMI_MAP.get(symbol) != "Q")
+        if AAMI_MAP.get(symbol) in label_to_index
     ]
 
     for idx, (sample, symbol) in enumerate(valid_annotations):
@@ -189,7 +202,7 @@ def _extract_beats_from_record(
         if beat_resampled.shape[0] != window_size:
             continue
         beats.append(beat_resampled)
-        labels.append(AAMI_INDEX[aami_label])
+        labels.append(label_to_index[aami_label])
         if rr_feature_mode == "basic":
             beat_rr_features = _compute_rr_features(valid_annotations, idx, sampling_rate)
             rr_features.append(beat_rr_features)
@@ -240,6 +253,12 @@ def prepare_processed_dataset(config: DatasetConfig) -> Dict[str, Path]:
     processed_name = f"{config.dataset_name}_{config.split_name}_{config.segmentation_mode}_w{config.window_size}"
     if config.rr_feature_mode != "none":
         processed_name = f"{processed_name}_rr{config.rr_feature_mode}"
+    active_labels = get_active_labels(
+        include_q_class=config.include_q_class,
+        include_f_class=config.include_f_class,
+    )
+    if active_labels != AAMI_LABELS:
+        processed_name = f"{processed_name}_{''.join(active_labels)}"
     processed_dir = Path(config.processed_dir) / processed_name
     processed_dir.mkdir(parents=True, exist_ok=True)
 
@@ -253,7 +272,8 @@ def prepare_processed_dataset(config: DatasetConfig) -> Dict[str, Path]:
         "rr_feature_mode": config.rr_feature_mode,
         "lead_index": config.lead_index,
         "include_q_class": config.include_q_class,
-        "labels": AAMI_LABELS if config.include_q_class else AAMI_LABELS[:-1],
+        "include_f_class": config.include_f_class,
+        "labels": active_labels,
         "records": split_records,
         "excluded_paced_records": sorted(PACED_RECORDS),
     }
@@ -285,6 +305,7 @@ def prepare_processed_dataset(config: DatasetConfig) -> Dict[str, Path]:
                 pre_r_ratio=config.pre_r_ratio,
                 lead_index=config.lead_index,
                 include_q_class=config.include_q_class,
+                include_f_class=config.include_f_class,
                 segmentation_mode=config.segmentation_mode,
                 sampling_rate=config.sampling_rate,
                 rr_feature_mode=config.rr_feature_mode,

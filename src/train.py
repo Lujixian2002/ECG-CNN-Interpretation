@@ -10,7 +10,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset, WeightedRandomSampler
 
-from src.data.mitbih import AAMI_LABELS, DatasetConfig, prepare_processed_dataset
+from src.data.mitbih import DatasetConfig, get_active_labels, prepare_processed_dataset
 from src.models.attention import Attention1DCNN
 from src.models.baseline import Baseline1DCNN
 from src.utils import compute_metrics, ensure_dir, load_config, save_json, set_seed
@@ -95,7 +95,8 @@ def make_loaders(config: Dict) -> Tuple[Dict[str, DataLoader], Path]:
         pre_r_ratio=config["data"]["pre_r_ratio"],
         lead_index=config["data"]["lead_index"],
         sampling_rate=config["data"]["sampling_rate"],
-        include_q_class=config["data"]["include_q_class"],
+        include_q_class=config["data"].get("include_q_class", True),
+        include_f_class=config["data"].get("include_f_class", True),
         segmentation_mode=config["data"].get("segmentation_mode", "fixed"),
         rr_feature_mode=config["data"].get("rr_feature_mode", "none"),
     )
@@ -167,27 +168,33 @@ def unpack_batch(batch: tuple[torch.Tensor, ...]) -> tuple[torch.Tensor, torch.T
     return beats, labels, rr_features
 
 
-def evaluate(model: nn.Module, loader: DataLoader, criterion: nn.Module, device: torch.device) -> Dict:
+def evaluate(
+    model: nn.Module,
+    loader: DataLoader,
+    criterion: nn.Module,
+    device: torch.device,
+    label_names: list[str],
+) -> Dict:
     model.eval()
     losses = []
     y_true = []
     y_pred = []
     with torch.no_grad():
         for batch in loader:
-            beats, labels, rr_features = unpack_batch(batch)
+            beats, batch_labels, rr_features = unpack_batch(batch)
             beats = beats.to(device)
-            labels = labels.to(device)
+            batch_labels = batch_labels.to(device)
             if rr_features is not None:
                 rr_features = rr_features.to(device)
             outputs = model(beats, rr_features=rr_features)
             logits = outputs["logits"]
-            loss = criterion(logits, labels)
+            loss = criterion(logits, batch_labels)
             losses.append(loss.item())
             preds = logits.argmax(dim=1)
-            y_true.extend(labels.cpu().numpy().tolist())
+            y_true.extend(batch_labels.cpu().numpy().tolist())
             y_pred.extend(preds.cpu().numpy().tolist())
 
-    metrics = compute_metrics(np.asarray(y_true), np.asarray(y_pred), AAMI_LABELS)
+    metrics = compute_metrics(np.asarray(y_true), np.asarray(y_pred), label_names)
     metrics["loss"] = float(np.mean(losses))
     return metrics
 
@@ -210,6 +217,15 @@ def class_weights_from_dataset(dataset: TensorDataset, num_classes: int) -> torc
 
 def run_training(config: Dict) -> None:
     set_seed(config["seed"])
+    active_labels = get_active_labels(
+        include_q_class=config["data"].get("include_q_class", True),
+        include_f_class=config["data"].get("include_f_class", True),
+    )
+    if len(active_labels) != config["model"]["num_classes"]:
+        raise ValueError(
+            "model.num_classes does not match active data labels: "
+            f"num_classes={config['model']['num_classes']}, labels={active_labels}"
+        )
     output_dir = ensure_dir(config["output_dir"])
     loaders, processed_dir = make_loaders(config)
     device = torch.device(config["train"]["device"])
@@ -247,7 +263,7 @@ def run_training(config: Dict) -> None:
             optimizer.step()
             train_losses.append(loss.item())
 
-        val_metrics = evaluate(model, loaders["val"], criterion, device)
+        val_metrics = evaluate(model, loaders["val"], criterion, device, label_names=active_labels)
         row = {
             "epoch": epoch,
             "train_loss": float(np.mean(train_losses)),
@@ -270,7 +286,7 @@ def run_training(config: Dict) -> None:
 
     checkpoint = torch.load(best_path, map_location=device)
     model.load_state_dict(checkpoint["model_state_dict"])
-    test_metrics = evaluate(model, loaders["test"], criterion, device)
+    test_metrics = evaluate(model, loaders["test"], criterion, device, label_names=active_labels)
 
     pd.DataFrame(history_rows).to_csv(output_dir / "history.csv", index=False)
     save_json(
