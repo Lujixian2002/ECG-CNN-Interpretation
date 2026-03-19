@@ -215,6 +215,22 @@ def class_weights_from_dataset(dataset: TensorDataset, num_classes: int) -> torc
     return weights
 
 
+def apply_class_weight_multipliers(
+    class_weights: torch.Tensor,
+    multipliers: list[float],
+    num_classes: int,
+) -> torch.Tensor:
+    if len(multipliers) != num_classes:
+        raise ValueError(
+            "train.class_weight_multipliers length mismatch: "
+            f"expected {num_classes}, got {len(multipliers)}"
+        )
+    multiplier_tensor = torch.tensor(multipliers, dtype=class_weights.dtype, device=class_weights.device)
+    adjusted = class_weights * multiplier_tensor
+    # Keep the average weight at 1.0 so only relative class emphasis changes.
+    return adjusted / adjusted.mean()
+
+
 def run_training(config: Dict) -> None:
     set_seed(config["seed"])
     active_labels = get_active_labels(
@@ -236,6 +252,13 @@ def run_training(config: Dict) -> None:
             loaders["train"].dataset,
             config["model"]["num_classes"],
         ).to(device)
+        class_weight_multipliers = config["train"].get("class_weight_multipliers")
+        if class_weight_multipliers is not None:
+            class_weights = apply_class_weight_multipliers(
+                class_weights=class_weights,
+                multipliers=class_weight_multipliers,
+                num_classes=config["model"]["num_classes"],
+            )
     criterion = nn.CrossEntropyLoss(weight=class_weights)
     optimizer = torch.optim.Adam(
         model.parameters(),
