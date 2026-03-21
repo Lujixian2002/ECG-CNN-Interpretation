@@ -33,6 +33,8 @@ class Attention1DCNN(nn.Module):
         hidden_dim: int,
         dropout: float,
         attention_dim: int,
+        rr_feature_dim: int = 0,
+        rr_hidden_dim: int = 16,
     ) -> None:
         super().__init__()
         if not (len(channels) == len(kernel_sizes) == len(pool_sizes)):
@@ -46,20 +48,37 @@ class Attention1DCNN(nn.Module):
 
         self.features = nn.ModuleList(blocks)
         self.attention = TemporalAttention(last_channels, attention_dim)
-        self.classifier = nn.Sequential(
+        self.waveform_head = nn.Sequential(
             nn.Linear(last_channels, hidden_dim),
             nn.ReLU(inplace=True),
             nn.Dropout(dropout),
-            nn.Linear(hidden_dim, num_classes),
         )
+        self.rr_feature_dim = rr_feature_dim
+        if rr_feature_dim > 0:
+            self.rr_encoder = nn.Sequential(
+                nn.Linear(rr_feature_dim, rr_hidden_dim),
+                nn.ReLU(inplace=True),
+            )
+            classifier_in = hidden_dim + rr_hidden_dim
+        else:
+            self.rr_encoder = None
+            classifier_in = hidden_dim
+        self.classifier = nn.Linear(classifier_in, num_classes)
 
-    def forward(self, x: torch.Tensor) -> Dict[str, torch.Tensor]:
+    def forward(self, x: torch.Tensor, rr_features: torch.Tensor | None = None) -> Dict[str, torch.Tensor]:
         feature_maps = []
         for block in self.features:
             x = block(x)
             feature_maps.append(x)
         attention_out = self.attention(x)
-        logits = self.classifier(attention_out["context"])
+        waveform_embedding = self.waveform_head(attention_out["context"])
+        combined_embedding = waveform_embedding
+        if self.rr_encoder is not None:
+            if rr_features is None:
+                raise ValueError("RR features are required for this model configuration")
+            rr_embedding = self.rr_encoder(rr_features)
+            combined_embedding = torch.cat([waveform_embedding, rr_embedding], dim=1)
+        logits = self.classifier(combined_embedding)
         return {
             "logits": logits,
             "feature_maps": feature_maps,

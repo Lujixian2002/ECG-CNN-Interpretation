@@ -1,0 +1,37 @@
+seed: 16
+experiment_name: attention_compact_cnn_adaptive_rr_rrfeatures_3class_lr3e4_reg_s20_v11_seed16
+output_dir: outputs/attention_adaptive_rr_rrfeatures_3class_lr3e4_reg_s20_v11_seed16
+data:
+  root_dir: data
+  processed_dir: data/processed
+  dataset_name: mitdb
+  split_name: de_chazal
+  window_size: 256
+  pre_r_ratio: 0.35
+  segmentation_mode: adaptive_rr
+  rr_feature_mode: basic
+  lead_index: 0
+  sampling_rate: 360
+  batch_size: 256
+  num_workers: 0
+  include_q_class: false
+  include_f_class: false
+model:
+  name: attention
+  in_channels: 1
+  num_classes: 3
+  channels: [8, 16, 32]
+  kernel_sizes: [7, 5, 3]
+  pool_sizes: [2, 2, 2]
+  hidden_dim: 64
+  dropout: 0.3
+  attention_dim: 64
+  rr_feature_dim: 4
+  rr_hidden_dim: 16
+train:
+  epochs: 30
+  lr: 0.0003
+  weight_decay: 0.0005
+  device: cpu
+  use_class_weights: true
+  class_weight_multipliers: [1.0, 2.0, 1.1]
